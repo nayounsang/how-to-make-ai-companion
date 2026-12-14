@@ -4,6 +4,7 @@
 
 - 책의 기획, 목차, 장의 목표를 정할 때는 [Book Writing](.agents/skills/book-writing/SKILL.md)의 blueprint와 chapter loop를 참고한다. 장과 책 전체를 퇴고할 때는 revision rubric을 읽는다. 회의와 집필 결정은 저장소의 `.local/`에 기록한다. 이 프로젝트에서는 스킬의 Clawic 초기 설정과 홈 디렉터리 메모리 대신 기존 집필 메모를 사용한다.
 - 독자에게 보여줄 원고와 표지 문구를 쓰거나 고칠 때는 [WRITING.md](.agents/skills/writing/SKILL.md)의 매체별 지침과 편집 검사를 적용한다. 한국어 문장과 저자가 정한 말투를 기준으로 판단한다.
+- 원고 문장을 쓰거나 고칠 때는 [한국어 번역투·AI 말투 규칙](.agents/skills/korean-quick-rules/SKILL.md)을 함께 적용한다. 영어 표현을 옮긴 낱말과 직역 구문을 쓰지 않는다.
 
 ## 원고에 공통으로 적용할 기준
 
