@@ -1,12 +1,12 @@
 // 실제 제공자 대신 가짜 모델과 가짜 도구 서버로 실패 상황을 일부러 만들고,
 // 채팅 앱이 그 상황에서 어떻게 복구하는지 확인하는 예제예요.
-// 가짜 모델은 fetch 자리에 들어가, 요청마다 정해 둔 대로 상태 코드, SSE 조각, 지연, 끊김을 돌려줘요.
+// 가짜 모델은 fetch 자리에 들어가, 요청마다 정해 둔 대로 상태 코드, SSE 청크, 지연, 끊김을 돌려줘요.
 // 결과가 매번 같도록 시간은 가상 clock로 흘러요. 30초 지연도 실제로 기다리지 않아요.
 //
 // node examples/ch09/failure-tests.ts
-//   복구 장치를 모두 넣은 앱으로 실패 상황 아홉 가지를 돌려요.
+//   복구 처리를 모두 넣은 앱으로 실패 상황 열 가지를 돌려요.
 // node examples/ch09/failure-tests.ts --naive
-//   복구 장치를 뺀 앱으로 같은 상황을 돌려요. 어떤 확인이 실패하는지 봐요.
+//   복구 처리를 뺀 앱으로 같은 상황을 돌려요. 어떤 확인이 실패하는지 봐요.
 
 const NAIVE = process.argv.includes('--naive')
 
@@ -48,10 +48,10 @@ type ModelEvent =
 interface Step {
   status?: number // 200이 아니면 본문 없이 이 상태 코드로 답해요
   retryAfter?: number // 초. 오류 응답에 Retry-After 헤더로 붙여요
-  firstDelay?: number // 첫 조각까지 걸리는 시간(ms)
-  gap?: number // 조각 사이 시간(ms)
+  firstDelay?: number // 첫 청크까지 걸리는 시간(ms)
+  gap?: number // 청크 사이 시간(ms)
   events?: ModelEvent[]
-  end?: 'done' | 'close' | 'error' | 'hang' // 끝 신호 / 끝 신호 없이 닫기 / 연결 끊김 / 아무것도 안 보내고 멈추기
+  end?: 'done' | 'close' | 'error' | 'hang' // 완료 이벤트 후 종료 / 완료 이벤트 없이 종료 / 연결 끊김 / 연결을 유지한 채 응답 없음
   ignoreAbort?: boolean // 중단 신호를 받아도 계속 보내는 제공자
 }
 
@@ -146,8 +146,8 @@ interface Message {
 
 interface Bubble { turn: number, text: string, status: 'pending' | 'streaming' | 'done' | 'interrupted' | 'failed', error?: string }
 
-const FIRST_CHUNK_LIMIT = 10_000 // 첫 조각을 기다리는 시간
-const STALL_LIMIT = 5_000 // 조각 사이에 기다리는 시간
+const FIRST_CHUNK_LIMIT = 10_000 // 첫 청크를 기다리는 시간
+const STALL_LIMIT = 5_000 // 청크 사이에 기다리는 시간
 const TOOL_LIMIT = 10_000 // 도구 실행 제한 시간
 const MAX_RETRIES = 3
 const RETRYABLE = new Set([408, 429, 500, 502, 503])
@@ -238,11 +238,11 @@ function createApp(deps: { fetch: ReturnType<typeof fakeModel>['fetch'], calenda
             turn.controller.abort()
             void reader.cancel().catch(() => {})
             if (!received && attempt < MAX_RETRIES) {
-              // 첫 조각도 못 받았으니 사용자가 본 것이 없어요. 새 신호로 다시 보내요
+              // 첫 청크도 못 받았으니 사용자가 본 것이 없어요. 새 신호로 재시도해요
               turn.controller = new AbortController()
               continue attempts
             }
-            return received ? interrupt(bubble, '응답이 멈췄어요') : fail(bubble, '응답이 오지 않아요')
+            return received ? interrupt(bubble, '다음 청크가 오지 않아요') : fail(bubble, '첫 청크가 오지 않아요')
           }
           if (next.done)
             break
@@ -250,7 +250,7 @@ function createApp(deps: { fetch: ReturnType<typeof fakeModel>['fetch'], calenda
           const parts = buffer.split('\n\n')
           buffer = parts.pop()!
           for (const part of parts) {
-            // 이 조각을 만든 턴이 아직 지금 턴인지 반영하기 직전에 확인해요
+            // 이 청크를 만든 턴이 아직 지금 턴인지 반영하기 직전에 확인해요
             if (!NAIVE && !isLive(turn))
               return
             const event = JSON.parse(part.slice('data: '.length))
@@ -259,7 +259,7 @@ function createApp(deps: { fetch: ReturnType<typeof fakeModel>['fetch'], calenda
             }
             else if (event.type === 'text') {
               received = true
-              // naive 앱은 조각이 어느 턴의 것인지 보지 않고, 지금 보이는 말풍선에 붙여요
+              // naive 앱은 청크가 어느 턴의 것인지 보지 않고, 지금 보이는 말풍선에 붙여요
               const target = NAIVE ? current!.bubble : bubble
               target.text += event.text
               target.status = 'streaming'
@@ -277,12 +277,12 @@ function createApp(deps: { fetch: ReturnType<typeof fakeModel>['fetch'], calenda
         if (NAIVE)
           throw new RetryTurn()
         if (!received && attempt < MAX_RETRIES)
-          continue // 받은 것이 없으니 자동으로 다시 보내도 중복이 생기지 않아요
+          continue // 받은 것이 없으니 자동으로 재시도해도 중복이 생기지 않아요
         return received ? interrupt(bubble, String(error)) : fail(bubble, String(error))
       }
 
       if (!NAIVE && !sawDone)
-        return interrupt(bubble, '끝 신호 없이 응답이 끝났어요')
+        return interrupt(bubble, '완료 이벤트 없이 스트림이 닫혔어요')
       if (toolCalls.length > 0)
         return toolCalls
       bubble.status = 'done'
@@ -343,7 +343,7 @@ function invariants(app: App) {
   return [
     check('같은 입력은 기록에 한 번', new Set(ids).size === ids.length, `사용자 메시지 ${ids.length}개`),
     check('도구 호출마다 결과가 있어요', calls.every(id => results.has(id)), `호출 ${calls.length}개, 결과 ${results.size}개`),
-    check('진행 중으로 남은 말풍선 없음', stuck.length === 0, stuck.length === 0 ? '없음' : stuck.map(bubble => `턴${bubble.turn} ${bubble.status}`).join(', ')),
+    check('진행 중 상태로 남은 말풍선 없음', stuck.length === 0, stuck.length === 0 ? '없음' : stuck.map(bubble => `턴${bubble.turn} ${bubble.status}`).join(', ')),
   ]
 }
 
@@ -364,12 +364,12 @@ const saved: Step = { events: [{ type: 'text', text: '일정 넣어뒀어요.' }
 
 const scenarios: Scenario[] = [
   {
-    name: '429를 두 번 받은 뒤 성공',
+    name: '429 두 번 뒤 성공',
     steps: [{ status: 429, retryAfter: 2 }, { status: 429, retryAfter: 2 }, hello],
     run: ask,
     expect: (app, model) => [
-      check('세 번 보내요', model.requests.length === 3, `요청 ${model.requests.length}번`),
-      check('답은 한 번만 보여요', app.bubbles[0].text === '내일은 맑아요.', show(app.bubbles[0])),
+      check('세 번 요청해요', model.requests.length === 3, `요청 ${model.requests.length}번`),
+      check('응답은 한 번만 보여요', app.bubbles[0].text === '내일은 맑아요.', show(app.bubbles[0])),
     ],
   },
   {
@@ -377,42 +377,42 @@ const scenarios: Scenario[] = [
     steps: [{ status: 401 }],
     run: ask,
     expect: (app, model) => [
-      check('다시 보내지 않아요', model.requests.length === 1, `요청 ${model.requests.length}번`),
+      check('재시도하지 않아요', model.requests.length === 1, `요청 ${model.requests.length}번`),
       check('실패로 보여요', app.bubbles[0].status === 'failed', show(app.bubbles[0])),
     ],
   },
   {
-    name: '답을 받는 도중 연결 끊김',
+    name: '스트리밍 중 연결 끊김',
     steps: [{ ...hello, end: 'error' }, hello],
     run: ask,
     expect: (app, model) => [
-      check('자동으로 다시 보내지 않아요', model.requests.length === 1, `요청 ${model.requests.length}번`),
-      check('받은 데까지 남고 끊김 표시', app.bubbles[0].text === '내일은 맑아요.' && app.bubbles[0].status === 'interrupted', show(app.bubbles[0])),
+      check('자동으로 재시도하지 않아요', model.requests.length === 1, `요청 ${model.requests.length}번`),
+      check('부분 응답을 남기고 중단 표시', app.bubbles[0].text === '내일은 맑아요.' && app.bubbles[0].status === 'interrupted', show(app.bubbles[0])),
     ],
   },
   {
-    name: '끝 신호 없이 닫힌 응답',
+    name: '완료 이벤트 부재',
     steps: [{ events: [{ type: 'text', text: '내일은 ' }], end: 'close' }],
     run: ask,
     expect: app => [
-      check('완료로 보이지 않아요', app.bubbles[0].status === 'interrupted', show(app.bubbles[0])),
+      check('완료로 처리하지 않아요', app.bubbles[0].status === 'interrupted', show(app.bubbles[0])),
     ],
   },
   {
-    name: '첫 조각이 오지 않는 응답',
+    name: '첫 청크 지연',
     steps: [{ end: 'hang' }, hello],
     run: ask,
     expect: (app, model) => [
-      check('제한 시간 뒤 다시 보내요', model.requests.length === 2, `요청 ${model.requests.length}번, ${(now / 1000).toFixed(1)}초`),
-      check('답이 보여요', app.bubbles[0].text === '내일은 맑아요.', show(app.bubbles[0])),
+      check('제한 시간 뒤 재시도해요', model.requests.length === 2, `요청 ${model.requests.length}번, ${(now / 1000).toFixed(1)}초`),
+      check('응답이 보여요', app.bubbles[0].text === '내일은 맑아요.', show(app.bubbles[0])),
     ],
   },
   {
-    name: '조각 사이에 멈춘 응답',
+    name: '스트림 중단(stall)',
     steps: [{ events: [{ type: 'text', text: '내일은 ' }], end: 'hang' }],
     run: ask,
     expect: app => [
-      check('제한 시간 뒤 끊김 표시', app.bubbles[0].status === 'interrupted', `${show(app.bubbles[0])}, ${(now / 1000).toFixed(1)}초`),
+      check('제한 시간 뒤 중단 표시', app.bubbles[0].status === 'interrupted', `${show(app.bubbles[0])}, ${(now / 1000).toFixed(1)}초`),
     ],
   },
   {
@@ -428,12 +428,12 @@ const scenarios: Scenario[] = [
       await first
     },
     expect: app => [
-      check('새 답에 옛 답이 섞이지 않아요', app.bubbles[1]?.text === '모레는 비가 와요.', show(app.bubbles[1])),
-      check('옛 답은 끊긴 데까지', app.bubbles[0].status === 'interrupted', show(app.bubbles[0])),
+      check('새 응답에 취소된 턴의 청크가 섞이지 않아요', app.bubbles[1]?.text === '모레는 비가 와요.', show(app.bubbles[1])),
+      check('취소된 응답은 받은 부분까지', app.bubbles[0].status === 'interrupted', show(app.bubbles[0])),
     ],
   },
   {
-    name: '도구를 실행한 뒤 다음 요청이 503',
+    name: '도구 실행 뒤 다음 요청 503',
     // 모델은 질문만 있으면 도구를 부르고, 도구 결과가 있으면 답해요.
     // 도구 결과를 보낸 첫 요청은 503으로 실패해요
     steps: (messages, count) => {
@@ -446,11 +446,11 @@ const scenarios: Scenario[] = [
     expect: (app, model, calendar) => [
       check('도구는 한 번만 실행해요', calendar.calls === 1, `실행 ${calendar.calls}번, 요청 ${model.requests.length}번`),
       check('일정은 하나', calendar.events.length === 1, `일정 ${calendar.events.length}개`),
-      check('답이 보여요', app.bubbles[0].text === '일정 넣어뒀어요.', show(app.bubbles[0])),
+      check('응답이 보여요', app.bubbles[0].text === '일정 넣어뒀어요.', show(app.bubbles[0])),
     ],
   },
   {
-    name: '저장은 됐는데 응답이 늦는 도구',
+    name: '서버에 반영됐지만 응답이 늦는 도구',
     steps: [addEvent('call_1'), saved],
     toolDelay: 12_000,
     run: async (app) => {
@@ -461,12 +461,12 @@ const scenarios: Scenario[] = [
       const result = app.history.find(message => message.role === 'tool')?.content ?? ''
       return [
         check('일정은 하나', calendar.events.length === 1, `일정 ${calendar.events.length}개`),
-        check('모델에게 결과를 모른다고 알려요', result.includes('이미 반영됐을 수 있어요'), result),
+        check('모델에게 결과를 알 수 없다고 알려요', result.includes('이미 반영됐을 수 있어요'), result),
       ]
     },
   },
   {
-    name: '같은 음성 입력이 두 번 전송됨',
+    name: '같은 입력 재전송',
     steps: [hello],
     run: async (app) => {
       await ask(app)
@@ -481,7 +481,7 @@ const scenarios: Scenario[] = [
 
 // ---------- 실행 ----------
 
-console.log(NAIVE ? '복구 장치를 뺀 앱\n' : '복구 장치를 넣은 앱\n')
+console.log(NAIVE ? '복구 처리를 뺀 앱\n' : '복구 처리를 넣은 앱\n')
 let passed = 0
 for (const [index, scenario] of scenarios.entries()) {
   now = 0
@@ -493,7 +493,7 @@ for (const [index, scenario] of scenarios.entries()) {
   console.log(`${index + 1}. ${scenario.name}`)
   const state = await runClock(scenario.run(app).catch(error => console.log(`   앱 오류: ${error}`)))
   const results = [
-    check('앱이 멈추지 않아요', state === 'done', state === 'done' ? `${(now / 1000).toFixed(1)}초에 끝남` : `${(now / 1000).toFixed(1)}초부터 기다리기만 해요`),
+    check('앱이 끝나요', state === 'done', state === 'done' ? `${(now / 1000).toFixed(1)}초에 끝남` : `${(now / 1000).toFixed(1)}초부터 응답 없이 대기 중`),
     ...scenario.expect(app, model, calendar),
     ...invariants(app),
   ]
