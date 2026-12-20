@@ -343,7 +343,7 @@ function invariants(app: App) {
   return [
     check('같은 입력은 기록에 한 번', new Set(ids).size === ids.length, `사용자 메시지 ${ids.length}개`),
     check('도구 호출마다 결과가 있어요', calls.every(id => results.has(id)), `호출 ${calls.length}개, 결과 ${results.size}개`),
-    check('응답 중 상태로 남은 응답 없음', stuck.length === 0, stuck.length === 0 ? '없음' : stuck.map(bubble => `턴${bubble.turn} ${bubble.status}`).join(', ')),
+    check('남은 말풍선에 "진행 중" 상태가 없음', stuck.length === 0, stuck.length === 0 ? '없음' : stuck.map(bubble => `턴${bubble.turn} ${bubble.status}`).join(', ')),
   ]
 }
 
