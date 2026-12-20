@@ -45,7 +45,7 @@ type ModelEvent =
   | { type: 'tool', id: string, name: string, input: Record<string, string> }
 
 // 요청 하나에 가짜 모델이 할 일이에요. 이 목록을 바꿔 실패 상황을 만들어요
-interface Step {
+interface Scenario {
   status?: number // 200이 아니면 본문 없이 이 상태 코드로 답해요
   retryAfter?: number // 초. 오류 응답에 Retry-After 헤더로 붙여요
   firstDelay?: number // 첫 청크까지 걸리는 시간(ms)
@@ -59,7 +59,7 @@ const encoder = new TextEncoder()
 const sse = (data: unknown) => encoder.encode(`data: ${JSON.stringify(data)}\n\n`)
 
 // steps는 요청 순서대로 할 일을 적은 목록이에요. 보낸 기록을 보고 정해야 하면 함수로 줘요
-type Script = Step[] | ((messages: Message[], count: number) => Step)
+type Script = Scenario[] | ((messages: Message[], count: number) => Scenario)
 
 function fakeModel(steps: Script) {
   const requests: { messages: Message[] }[] = []
@@ -349,7 +349,7 @@ function invariants(app: App) {
 
 const show = (bubble?: Bubble) => bubble ? `${bubble.status} "${bubble.text}"${bubble.error ? ` (${bubble.error})` : ''}` : '없음'
 
-interface Scenario {
+interface TestCase {
   name: string
   steps: Script
   toolDelay?: number
@@ -357,12 +357,12 @@ interface Scenario {
   expect: (app: App, model: Model, calendar: Calendar) => boolean[]
 }
 
-const hello: Step = { events: [{ type: 'text', text: '내일은 ' }, { type: 'text', text: '맑아요.' }] }
+const hello: Scenario = { events: [{ type: 'text', text: '내일은 ' }, { type: 'text', text: '맑아요.' }] }
 const ask = (app: App) => app.send('m1', '내일 날씨 어때?')
-const addEvent = (id: string): Step => ({ events: [{ type: 'tool', id, name: 'add_event', input: { title: '치과' } }] })
-const saved: Step = { events: [{ type: 'text', text: '일정 넣어뒀어요.' }] }
+const addEvent = (id: string): Scenario => ({ events: [{ type: 'tool', id, name: 'add_event', input: { title: '치과' } }] })
+const saved: Scenario = { events: [{ type: 'text', text: '일정 넣어뒀어요.' }] }
 
-const scenarios: Scenario[] = [
+const testCases: TestCase[] = [
   {
     name: '429 두 번 뒤 성공',
     steps: [{ status: 429, retryAfter: 2 }, { status: 429, retryAfter: 2 }, hello],
@@ -483,22 +483,22 @@ const scenarios: Scenario[] = [
 
 console.log(NAIVE ? '복구 처리를 뺀 앱\n' : '복구 처리를 넣은 앱\n')
 let passed = 0
-for (const [index, scenario] of scenarios.entries()) {
+for (const [index, testCase] of testCases.entries()) {
   now = 0
   timers = []
-  const model = fakeModel(scenario.steps)
-  const calendar = fakeCalendar({ delay: scenario.toolDelay ?? 500 })
+  const model = fakeModel(testCase.steps)
+  const calendar = fakeCalendar({ delay: testCase.toolDelay ?? 500 })
   const app = createApp({ fetch: model.fetch, calendar })
 
-  console.log(`${index + 1}. ${scenario.name}`)
-  const state = await runClock(scenario.run(app).catch(error => console.log(`   앱 오류: ${error}`)))
+  console.log(`${index + 1}. ${testCase.name}`)
+  const state = await runClock(testCase.run(app).catch(error => console.log(`   앱 오류: ${error}`)))
   const results = [
     check('앱이 끝나요', state === 'done', state === 'done' ? `${(now / 1000).toFixed(1)}초에 끝남` : `${(now / 1000).toFixed(1)}초부터 응답 없이 대기 중`),
-    ...scenario.expect(app, model, calendar),
+    ...testCase.expect(app, model, calendar),
     ...invariants(app),
   ]
   if (results.every(Boolean))
     passed++
   console.log()
 }
-console.log(`${scenarios.length}개 상황 중 ${passed}개 통과`)
+console.log(`${testCases.length}개 상황 중 ${passed}개 통과`)
