@@ -5,7 +5,7 @@
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
-  interrupted?: true // 끝 신호를 받기 전에 멈춘 답이에요
+  interrupted?: true // 완료 이벤트를 받기 전에 멈춘 답이에요
 }
 
 interface ChatResult {

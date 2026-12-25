@@ -19,7 +19,7 @@ interface StoredMessage {
   role: 'user' | 'assistant'
   content: string
   createdAt: number
-  interrupted?: true // 끝 신호를 받기 전에 멈춘 답이에요
+  interrupted?: true // 완료 이벤트를 받기 전에 멈춘 답이에요
 }
 
 // 대화 목록에 보여줄 정보. 메시지를 읽지 않고도 목록을 그릴 수 있어요.

@@ -5,7 +5,7 @@
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
-  interrupted?: true // 끝 신호를 받기 전에 멈춘 답이에요
+  interrupted?: true // 완료 이벤트를 받기 전에 멈춘 답이에요
 }
 
 interface ChatResult {
@@ -203,7 +203,7 @@ async function* streamResponses(messages: ChatMessage[], options: { signal?: Abo
     }
   }
 
-  yield { type: 'error', message: '끝 신호를 받기 전에 응답이 끝났어요.' } // 본문이 조용히 끝났어요
+  yield { type: 'error', message: '완료 이벤트를 받기 전에 응답이 끝났어요.' } // 본문이 조용히 끝났어요
 }
 
 function toUsage(usage?: Usage | null): ChatResult['usage'] {
